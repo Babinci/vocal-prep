@@ -1,0 +1,18 @@
+name: ci
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.14"
+      - name: Tests (CPU only, no model downloads)
+        run: uv run --group dev pytest -q tests
+      - name: No machine paths in the shipped config
+        run: "! grep -nE '/home/|/mnt/|/Users/' configs/default.yaml"

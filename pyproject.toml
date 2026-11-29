@@ -1,0 +1,25 @@
+[project]
+name = "vocal-prep"
+version = "0.1.0"
+description = "Offline, deterministic clean-up of phone-recorded vocals (beat bleed, room, noise, plosives) for REAPER projects and WAV files"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "numpy==2.4.6",
+    "scipy==1.17.1",
+    "soundfile==0.14.0",
+    "soxr==1.1.0",
+    "pyloudnorm==0.2.0",
+    "pyyaml==6.0.4",
+    "nara-wpe==0.0.11",
+    "bottleneck==1.6.0",
+]
+
+[project.scripts]
+vocal-prep = "vocal_prep.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.11.14,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = ["pytest==8.4.2"]

@@ -1,0 +1,26 @@
+[project]
+name = "vocal-prep-dfn-runtime"
+version = "0.1.0"
+description = "Pinned CPU runtime for DeepFilterNet 0.5.6 (DFN3), used by vocal_prep as a subprocess stage"
+requires-python = "==3.11.*"
+dependencies = [
+    "deepfilternet==0.5.6",
+    "deepfilterlib==0.5.6",
+    "torch==2.0.1",
+    "torchaudio==2.0.2",
+    "numpy==1.26.4",
+    "soundfile==0.12.1",
+    "packaging==23.2",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+torchaudio = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

@@ -1,0 +1,132 @@
+# vocal_prep configuration. Every value that changes the audio is here; the manifest of each run stores
+# this file's SHA-256 next to the outputs, so a take can always be traced back to its exact settings.
+#
+# Paths: "~" is your home directory; a relative path is relative to the repository root.
+# To change machine-specific values, copy this file to ~/.config/vocal-prep/config.yaml (used automatically
+# when it exists) or pass --config.
+version: 1
+
+work_dir: ~/.cache/vocal-prep/runs       # intermediates (never inside the export folder)
+
+runtimes:
+  # Kim separation runs in its own pinned torch runtime (runtimes/roformer); versions are checked.
+  roformer_python: runtimes/roformer/.venv/bin/python
+  # DeepFilterNet3 runs on the CPU in its own pinned runtime (runtimes/dfn, uv.lock).
+  dfn_python: runtimes/dfn/.venv/bin/python
+  # Optional GPL-3.0 dereverb plugin (separate program, see README "Optional dereverb"). Empty or not
+  # installed: the anvuew_dereverb stage is skipped and the manifest says why.
+  anvuew_cmd: vocal-prep-anvuew
+
+models:                  # fetched by `vocal-prep models fetch`, verified by SHA-256; never stored in git
+  kim_vocals:            # Hugging Face KimberleyJSN/melbandroformer @ ac9b0614 (MIT)
+    url: https://huggingface.co/KimberleyJSN/melbandroformer/resolve/ac9b0614ab3cd7f77219e18ba494dfd93956c348/MelBandRoformer.ckpt
+    ckpt: ~/.cache/vocal-prep/models/kim_vocals/MelBandRoformer.ckpt
+    sha256: 87201f4d31afb5bc79993230fc49446918425574db48c01c405e44f365c7559e
+    config: configs/models/kim_vocals.yaml
+  anvuew_dereverb:       # Hugging Face anvuew/dereverb_room @ 0b85f5b8 (GPL-3.0 weights; used only by the plugin)
+    url: https://huggingface.co/anvuew/dereverb_room/resolve/0b85f5b80b7f779b2dfe80f33a1b35b38af9376d/dereverb_room_anvuew_sdr_13.7432.ckpt
+    ckpt: ~/.cache/vocal-prep/models/anvuew_dereverb/dereverb_room_anvuew_sdr_13.7432.ckpt
+    sha256: 2edec521f09e26341c1923dc82c8c52dbc86478b42b9999f679535743c970cb3
+    config_url: https://huggingface.co/anvuew/dereverb_room/resolve/0b85f5b80b7f779b2dfe80f33a1b35b38af9376d/dereverb_room_anvuew.yaml
+    config: ~/.cache/vocal-prep/models/anvuew_dereverb/dereverb_room_anvuew.yaml
+    config_sha256: c37e3039521d79cd1daff129857f69fa80c6a1f383a0fe8cda757f2dfc5032f8
+    optional: true
+  dfn3:                  # DeepFilterNet v0.5.6 tag, models/DeepFilterNet3.zip (MIT / Apache-2.0)
+    url: https://github.com/Rikorose/DeepFilterNet/raw/v0.5.6/models/DeepFilterNet3.zip
+    zip: ~/.cache/vocal-prep/models/dfn3/DeepFilterNet3.zip
+    zip_sha256: 49c52edc8947ae1f9bf50d81530beaf3a2c3245aeaf34b6f31ff535cd22284d2
+    dir: ~/.cache/vocal-prep/models/dfn3/DeepFilterNet3
+
+gpu:
+  device: cuda
+  min_free_mib: 3000          # below this the stage runs on the CPU instead (never evicts other models)
+  lock_file: ""               # optional flock file shared with other GPU jobs on this machine
+  busy_cmd: ""                # optional: a command that exits 2 or 3 while the GPU should be left alone
+  max_wait_s: 1800            # (e.g. your DAW is recording); GPU stages wait up to this long, then go on
+
+bleed:                        # beat-bleed detection (decides whether the AEC stage runs)
+  pnr_min: 6.0                # windowed GCC-PHAT peak-to-noise ratio a window must reach
+  min_windows: 6              # windows above pnr_min needed to call the bleed detectable
+  min_fraction: 0.25          # ... and at least this share of all windows
+  refine_steps: true          # step times by short-frame PHAT + de-drift passes (align.refine_curve)
+
+output:
+  level: match                # match: integrated loudness of the original take; peak: true peak at the ceiling
+  ceiling_dbtp: -1.0          # true-peak ceiling (4x oversampled); one scalar gain, no limiter, no compressor
+  subtype: PCM_24
+  take_label: "[prep {chain}]"
+  recommended_chain: auto     # auto: the speaker preset if the beat is in the take (found here, or heard by
+                              # rec_booth according to its .bt.json), otherwise the headphones preset
+  auto: {bleed: speaker, no_bleed: headphones}
+
+# Chains: ordered stages; parameters per stage. auto: true lets a stage skip itself when the
+# measurement says it has nothing to fix (see stages.py); --force-all-stages disables that.
+chains:
+  raw: []                                                   # anchor: level only
+
+  # ---- presets (what a production run uses)
+  speaker:                                                  # Bluetooth speaker: the beat is in the microphone
+    - &aec {stage: aec, auto: true, n_fft: 2048, hop: 512, taps: 24, pre: 1, block_s: 8.0, irls_iters: 2, reg: 0.001, res_strength: 0.0}
+    - {stage: kim_vocals, auto: true}                       # only when bleed was detected
+    - {stage: anvuew_dereverb, auto: true}                  # only when the room decay is measurable
+    - {stage: dfn3, atten_lim_db: 12.0, auto: true}         # only when the noise floor is within 50 dB
+    - {stage: deplosive}
+    - {stage: highpass, cutoff_hz: 40.0}
+
+  headphones:                                               # headphones: no beat in the microphone, never AEC/Kim
+    - {stage: anvuew_dereverb, auto: true}
+    - {stage: dfn3, atten_lim_db: 12.0, auto: true}
+    - {stage: deplosive}
+    - {stage: highpass, cutoff_hz: 40.0}
+
+  # ---- research chains (compared in the benchmark and as extra takes)
+
+  light:                                                    # Chain A: DSP-first
+    - {stage: aec, auto: true, n_fft: 2048, hop: 512, taps: 24, pre: 1, block_s: 8.0, irls_iters: 2, reg: 0.001, res_strength: 0.0}
+    - {stage: wpe, taps: 12, delay: 3, iterations: 3, n_fft: 1536, hop: 384, auto: true}
+    - {stage: dfn3, atten_lim_db: 12.0, auto: true}
+    - {stage: deplosive}
+    - {stage: highpass, cutoff_hz: 40.0}
+
+  room:                                                     # Chain B: neural dereverb, no separation
+    - {stage: aec, auto: true, n_fft: 2048, hop: 512, taps: 24, pre: 1, block_s: 8.0, irls_iters: 2, reg: 0.001, res_strength: 0.0}
+    - {stage: anvuew_dereverb, auto: true}
+    - {stage: dfn3, atten_lim_db: 12.0, auto: true}
+    - {stage: deplosive}
+    - {stage: highpass, cutoff_hz: 40.0}
+
+  full:                                                     # Chain C: AEC + separation + dereverb
+    - {stage: aec, auto: true, n_fft: 2048, hop: 512, taps: 24, pre: 1, block_s: 8.0, irls_iters: 2, reg: 0.001, res_strength: 0.0}
+    - {stage: kim_vocals, auto: true}
+    - {stage: anvuew_dereverb, auto: true}
+    - {stage: dfn3, atten_lim_db: 12.0, auto: true}
+    - {stage: deplosive}
+    - {stage: highpass, cutoff_hz: 40.0}
+
+  blind:                                                    # Chain D: separation only, no AEC (ablation)
+    - {stage: kim_vocals, auto: false}
+    - {stage: dfn3, atten_lim_db: 12.0, auto: true}
+    - {stage: deplosive}
+    - {stage: highpass, cutoff_hz: 40.0}
+
+  room_nodn:                                                # Chain B without the denoiser (ablation)
+    - *aec
+    - {stage: anvuew_dereverb, auto: true}
+    - {stage: deplosive}
+    - {stage: highpass, cutoff_hz: 40.0}
+
+  aec_only:                                                 # research: the linear canceller alone
+    - *aec
+
+  room_forced:                                              # headphones preset with the skip rules off (what the
+    - {stage: anvuew_dereverb, auto: false}                 # models do to a take that does not need them)
+    - {stage: dfn3, atten_lim_db: 12.0, auto: false}
+    - {stage: deplosive}
+    - {stage: highpass, cutoff_hz: 40.0}
+
+  speaker_forced:                                           # separation + dereverb + denoise, skip rules off
+    - {stage: kim_vocals, auto: false}
+    - {stage: anvuew_dereverb, auto: false}
+    - {stage: dfn3, atten_lim_db: 12.0, auto: false}
+    - {stage: deplosive}
+    - {stage: highpass, cutoff_hz: 40.0}
