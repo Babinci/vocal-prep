@@ -82,6 +82,7 @@ condition is a REAPER export, so the benchmark runs the real command. Re-run it:
 
 ```bash
 uv run python scripts/bench_public.py /tmp/vp-bench          # downloads the CC0 voice (SHA-1 checked)
+uv run python scripts/bench_dereverb.py /tmp/vp-bench        # the dereverb comparison below (reuses that folder)
 ```
 
 Results (29 Nov 2026, config SHA-256 `f4975503…`, RTX 3060 Ti; 40 s per condition; `spk_ser±N` = beat from a BT
@@ -107,6 +108,25 @@ How to read it:
 - **Not every number goes up.** On the nearly clean headphone take (`headphones_leak`), SI-SDR drops 11.1 → 9.4 while
   LSD improves 4.9 → 3.3: the dereverb and denoiser change a take that needed little. If your takes are already
   clean, compare with `--chains raw,auto` and keep what sounds better.
+
+### Why a dereverb stage? (`scripts/bench_dereverb.py`)
+
+The same chains with only the dereverb step changed: the optional GPL plugin (anvuew), classical WPE (`nara-wpe`, MIT),
+or none. 12 paired conditions (the 6 above + 6 with other seeds and excerpts), on the preset `auto` picked:
+
+| vs no dereverb | SI-SDR dB, mean [95% CI] | LSD dB | room decay p25, s |
+|---|---|---|---|
+| anvuew (optional plugin, GPL-3.0) | **+1.74** [+0.54, +2.93] | −0.29 [−0.48, −0.10] | **−0.026** [−0.033, −0.018] |
+| WPE (MIT, in this package) | +0.57 [+0.39, +0.75] | −0.11 [−0.15, −0.08] | −0.001 [−0.005, +0.004] |
+
+In plain words: the neural dereverb makes the room you recorded in sound smaller. The echo after each word is about
+30% shorter (0.089 → 0.063 s), and the voice measures 1.7 dB closer to a dry studio take. WPE is consistently a
+little cleaner (+0.6 dB), but it doesn't shorten the echo. The exception: on takes that are already nearly dry
+(close headphones), the neural dereverb slightly *lowers* the score (−1.3 and −0.4 dB on the two such takes), and WPE
+does better there.
+
+No permissively licensed neural dereverb that works at full band was found: on Hugging Face (29 Nov) the candidates
+are GPL-3.0 (anvuew), non-commercial (CC BY-NC-SA), unlicensed, or 16 kHz speech models.
 
 These are synthetic conditions. They show what each stage does on known ground truth; they don't promise how your
 room will sound. Not measured here: ViSQOL and speech-recognition error rate (`scripts/visqol_bench.py` and
