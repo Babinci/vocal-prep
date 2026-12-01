@@ -185,20 +185,54 @@ def plugin_command(cfg: dict, name: str) -> list[str] | None:
     return [found] + cmd[1:] if found else None
 
 
-def ap_anvuew(items, cfg, mix=1.0, overlap=0, **_):
+PLUGIN_MISSING = ("optional GPL-3.0 dereverb plugin vocal-prep-anvuew not installed "
+                  "(see README, 'Optional dereverb')")
+
+
+def near_dry(ctx: Ctx, below: float | None) -> float | None:
+    """The take's voice-decay p25 when it is under ``below`` (a nearly dry take), else None. On the public
+    benchmark the neural dereverb lowered SI-SDR on the two takes at 0.077-0.079 s and raised it on every take
+    at >= 0.10 s or with no measurable decay (scripts/bench_dereverb.py), hence the preset threshold 0.09 s."""
+    p25 = ctx.analysis.get("decay_rt60_p25")
+    if below is None or ctx.force or p25 is None or p25 >= below:
+        return None
+    return float(p25)
+
+
+def ap_anvuew(items, cfg, mix=1.0, overlap=0, fallback=None, near_dry_p25_below=None, **_):
     """anvuew BS-RoFormer room dereverb. Its weights are GPL-3.0, so it is NOT part of this package: it runs
     through the optional ``vocal-prep-anvuew`` plugin (a separate GPL-3.0 program) as a subprocess with the same
-    jobs-file protocol as the built-in workers. Without the plugin the stage is skipped, with that reason."""
+    jobs-file protocol as the built-in workers.
+
+    ``fallback`` (``wpe`` parameters, as the presets set it) runs classical WPE (MIT, in this package) instead
+    when the plugin is not installed, and on nearly dry takes (``near_dry_p25_below``), where WPE did better.
+    Without a fallback a missing plugin skips the stage, with that reason. Each record says what ran."""
     cmd = plugin_command(cfg, "anvuew")
-    if cmd is None:
-        return [(None, dict(skipped=True, reason="optional GPL-3.0 dereverb plugin vocal-prep-anvuew not installed "
-                                                 "(see README, 'Optional dereverb')")) for _ in items]
-    m = cfg["models"]["anvuew_dereverb"]
-    studio = wait_for_studio(cfg)
-    res = _worker_batch(items, cfg, "anvuew_dereverb", 44100, None, cmd,
-                        ["--ckpt", os.path.expanduser(m["ckpt"]), "--model-config", os.path.expanduser(m["config"])]
-                        + _gpu_args(cfg, overlap))
-    return _mixed(items, res, mix, studio)
+    use_wpe = {}
+    for n, (_, ctx) in enumerate(items):
+        p25 = near_dry(ctx, near_dry_p25_below) if fallback is not None else None
+        if p25 is not None:
+            use_wpe[n] = f"nearly dry take (voice decay p25 {p25:.3f} s < {near_dry_p25_below:.3f} s): WPE instead"
+        elif cmd is None and fallback is not None:
+            use_wpe[n] = PLUGIN_MISSING + ": WPE instead"
+    out: list = [None] * len(items)
+    if use_wpe:
+        for n, (y, st) in zip(use_wpe, ap_wpe([items[n] for n in use_wpe], cfg, **dict(fallback))):
+            out[n] = (y, dict(st, ran="wpe", reason=use_wpe[n]))
+    neural = [n for n in range(len(items)) if n not in use_wpe]
+    if neural and cmd is None:
+        for n in neural:
+            out[n] = (None, dict(skipped=True, reason=PLUGIN_MISSING))
+    elif neural:
+        m = cfg["models"]["anvuew_dereverb"]
+        studio = wait_for_studio(cfg)
+        sub = [items[n] for n in neural]
+        res = _worker_batch(sub, cfg, "anvuew_dereverb", 44100, None, cmd,
+                            ["--ckpt", os.path.expanduser(m["ckpt"]), "--model-config", os.path.expanduser(m["config"])]
+                            + _gpu_args(cfg, overlap))
+        for n, (y, st) in zip(neural, _mixed(sub, res, mix, studio)):
+            out[n] = (y, dict(st, ran="anvuew"))
+    return out
 
 
 def ap_dfn3(items, cfg, atten_lim_db=12.0, post_filter=False, threads=4, **_):

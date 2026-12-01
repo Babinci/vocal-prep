@@ -36,7 +36,7 @@ PLAN = {  # condition -> (voice start s, beat start s)
     "spk_ser-5_b": (250.0, 110.0), "spk_ser0_b": (330.0, 140.0), "spk_ser+5_b": (250.0, 140.0),
     "spk_ser+10_b": (330.0, 110.0), "headphones_leak_b": (250.0, 100.0), "noisy_room_b": (330.0, 100.0),
 }
-VARIANTS = ("anvuew", "wpe", "none")
+VARIANTS = ("anvuew", "wpe", "none", "preset")   # anvuew = neural step alone; preset = the shipped step (V1b rules)
 
 
 def conditions() -> list[synth.Condition]:
@@ -53,8 +53,10 @@ def add_chains(cfg: dict) -> dict:
             steps = []
             for s in chains[preset]:
                 if s["stage"] == "anvuew_dereverb":
-                    if v == "anvuew":
+                    if v == "preset":
                         steps.append(copy.deepcopy(s))
+                    elif v == "anvuew":
+                        steps.append({k: val for k, val in s.items() if k not in ("fallback", "near_dry_p25_below")})
                     elif v == "wpe":
                         steps.append(copy.deepcopy(wpe))
                 else:
@@ -118,7 +120,7 @@ def main() -> None:
     # paired differences on the preset auto picked
     summary = {}
     for metric in ("si_sdr_dry", "lsd_dry", "decay_rt60_p25"):
-        for v in ("anvuew", "wpe"):
+        for v in ("anvuew", "wpe", "preset"):
             diffs = [r["chains"][f"{r['auto']}_{v}"][metric] - r["chains"][f"{r['auto']}_none"][metric]
                      for r in rows.values()
                      if r["chains"][f"{r['auto']}_{v}"][metric] is not None
@@ -129,14 +131,14 @@ def main() -> None:
     (a.out / "dereverb-results.json").write_text(
         json.dumps(dict(meta=meta, rows=rows, summary=summary), indent=1, default=float))
 
-    lines = ["| condition | auto | SI-SDR dB: none / wpe / anvuew | LSD dB: none / wpe / anvuew "
-             "| room decay p25 s: none / wpe / anvuew |", "|---|---|---|---|---|"]
+    lines = ["| condition | auto | SI-SDR dB: none / wpe / anvuew / preset | LSD dB: none / wpe / anvuew / preset "
+             "| room decay p25 s: none / wpe / anvuew / preset |", "|---|---|---|---|---|"]
     for name, r in sorted(rows.items()):
         c = r["chains"]
 
         def trio(k, f="{:.2f}"):
             return " / ".join("–" if c[f"{r['auto']}_{v}"][k] is None else f.format(c[f"{r['auto']}_{v}"][k])
-                              for v in ("none", "wpe", "anvuew"))
+                              for v in ("none", "wpe", "anvuew", "preset"))
         lines.append(f"| {name} | {r['auto']} | {trio('si_sdr_dry')} | {trio('lsd_dry')} "
                      f"| {trio('decay_rt60_p25', '{:.3f}')} |")
     lines += ["", "| paired difference vs none (auto preset) | n | mean | 95% CI |", "|---|---|---|---|"]

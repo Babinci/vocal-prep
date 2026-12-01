@@ -68,13 +68,13 @@ chains:
   speaker:                                                  # Bluetooth speaker: the beat is in the microphone
     - &aec {stage: aec, auto: true, n_fft: 2048, hop: 512, taps: 24, pre: 1, block_s: 8.0, irls_iters: 2, reg: 0.001, res_strength: 0.0}
     - {stage: kim_vocals, auto: true}                       # only when bleed was detected
-    - {stage: anvuew_dereverb, auto: true}                  # only when the room decay is measurable
+    - &dereverb {stage: anvuew_dereverb, auto: true, near_dry_p25_below: 0.09, fallback: {taps: 12, delay: 3, iterations: 3, n_fft: 1536, hop: 384}}  # skipped on a dry room; WPE (MIT) when nearly dry or without the plugin
     - {stage: dfn3, atten_lim_db: 12.0, auto: true}         # only when the noise floor is within 50 dB
     - {stage: deplosive}
     - {stage: highpass, cutoff_hz: 40.0}
 
   headphones:                                               # headphones: no beat in the microphone, never AEC/Kim
-    - {stage: anvuew_dereverb, auto: true}
+    - *dereverb
     - {stage: dfn3, atten_lim_db: 12.0, auto: true}
     - {stage: deplosive}
     - {stage: highpass, cutoff_hz: 40.0}

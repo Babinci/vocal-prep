@@ -121,6 +121,46 @@ def test_gpl_dereverb_is_skipped_without_the_plugin(tmp_path):
     assert y is None and st["skipped"] and "not installed" in st["reason"]
 
 
+def _preset_dereverb(cfg):
+    step = dict(next(s for s in cfg["chains"]["headphones"] if s["stage"] == "anvuew_dereverb"))
+    step.pop("stage")
+    return step
+
+
+def test_presets_fall_back_to_wpe_without_the_plugin(tmp_path):
+    cfg, _ = _cfg(tmp_path)
+    cfg["runtimes"]["anvuew_cmd"] = "vocal-prep-anvuew-not-installed-here"
+    step = _preset_dereverb(cfg)
+    x = np.random.default_rng(0).standard_normal(48000) * 0.1
+    ctx = stages.Ctx(key="k", fs=48000, work=tmp_path, analysis={"decay_rt60_p25": 0.12})
+    (y, st), = stages.ap_anvuew([(x, ctx)], cfg, **step)
+    (y_wpe, _), = stages.ap_wpe([(x, ctx)], cfg, **step["fallback"])
+    assert st["ran"] == "wpe" and "not installed" in st["reason"] and np.array_equal(y, y_wpe)
+
+
+def test_nearly_dry_takes_get_wpe_even_with_the_plugin(tmp_path):
+    cfg, _ = _cfg(tmp_path)
+    cfg["runtimes"]["anvuew_cmd"] = "true"             # "installed"; never called for these takes
+    step = _preset_dereverb(cfg)
+    x = np.random.default_rng(1).standard_normal(48000) * 0.1
+    ctx = stages.Ctx(key="k", fs=48000, work=tmp_path, analysis={"decay_rt60_p25": 0.078})
+    (y, st), = stages.ap_anvuew([(x, ctx)], cfg, **step)
+    assert st["ran"] == "wpe" and "nearly dry" in st["reason"] and y is not None
+    assert stages.near_dry(ctx, 0.09) == 0.078
+    assert stages.near_dry(stages.Ctx(key="k", fs=48000, work=tmp_path, analysis={"decay_rt60_p25": 0.10}), 0.09) is None
+    assert stages.near_dry(stages.Ctx(key="k", fs=48000, work=tmp_path, analysis={}), 0.09) is None   # unmeasurable: neural
+    assert stages.near_dry(stages.Ctx(key="k", fs=48000, work=tmp_path, analysis={"decay_rt60_p25": 0.05},
+                                      force=True), 0.09) is None
+
+
+def test_only_the_presets_carry_the_dereverb_rules(tmp_path):
+    cfg, _ = _cfg(tmp_path)
+    for name, steps in cfg["chains"].items():
+        for s in steps:
+            if s["stage"] == "anvuew_dereverb":
+                assert ("fallback" in s) == (name in ("speaker", "headphones")), name
+
+
 def test_model_fetch_refuses_a_wrong_hash(tmp_path):
     payload = tmp_path / "weights.bin"
     payload.write_bytes(b"not the real model")
