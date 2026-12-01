@@ -118,12 +118,20 @@ or none. 12 paired conditions (the 6 above + 6 with other seeds and excerpts), o
 |---|---|---|---|
 | anvuew (optional plugin, GPL-3.0) | **+1.74** [+0.54, +2.93] | −0.29 [−0.48, −0.10] | **−0.026** [−0.033, −0.018] |
 | WPE (MIT, in this package) | +0.57 [+0.39, +0.75] | −0.11 [−0.15, −0.08] | −0.001 [−0.005, +0.004] |
+| **shipped presets** (anvuew, WPE on nearly dry takes) | **+2.04** [+1.08, +2.99] | −0.31 [−0.49, −0.13] | **−0.023** [−0.033, −0.014] |
 
 In plain words: the neural dereverb makes the room you recorded in sound smaller. The echo after each word is about
 30% shorter (0.089 → 0.063 s), and the voice measures 1.7 dB closer to a dry studio take. WPE is consistently a
 little cleaner (+0.6 dB), but it doesn't shorten the echo. The exception: on takes that are already nearly dry
 (close headphones), the neural dereverb slightly *lowers* the score (−1.3 and −0.4 dB on the two such takes), and WPE
 does better there.
+
+So the `speaker` and `headphones` presets run WPE instead of the neural model when the take's voice decay (p25) is
+under 0.09 s, and also whenever the optional plugin isn't installed (an Apache-only install gets the WPE row above).
+With that rule no condition scores below "no dereverb" (worst case 0.0 dB, was −1.3). The two nearly dry takes
+reproduce the WPE outputs bit for bit (same SHA-256), and the other ten are unchanged. The 0.09 s threshold was chosen
+on these same 12 conditions (between 0.079 and 0.101 s), so treat the preset row as in-sample until more rooms are added.
+Each output's manifest says which dereverb ran and why.
 
 No permissively licensed neural dereverb that works at full band was found: on Hugging Face (29 Nov) the candidates
 are GPL-3.0 (anvuew), non-commercial (CC BY-NC-SA), unlicensed, or 16 kHz speech models.
