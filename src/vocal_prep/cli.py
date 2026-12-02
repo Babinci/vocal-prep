@@ -4,6 +4,7 @@
   vocal-prep run  "<project>.rpp" --chains raw,headphones,speaker --label "[cmp {chain}]"   # several chains as takes
   vocal-prep run  "<project>.rpp" --verify                      # also prove the run is bit-identical when repeated
   vocal-prep clean vocal.wav [--beat beat.wav] [--out out.wav]  # any DAW: WAV in, cleaned WAV out
+  vocal-prep clean vocal.wav --metrics-json            # pre-check: measurements + gate decisions as JSON, no stages run
   vocal-prep models [fetch [--with-optional]]                   # model status / download (SHA-256 checked)
 """
 
@@ -45,6 +46,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--chain", default="auto")
     c.add_argument("--latency-ms", type=float, default=0.0, help="known output latency (a hint for the aligner)")
     c.add_argument("--force-all-stages", action="store_true")
+    c.add_argument("--metrics-json", action="store_true",
+                   help="print measurements + gate decisions as JSON and exit, without running any stage")
     _common(c)
 
     m = sub.add_parser("models", help="show or fetch model weights")
@@ -69,6 +72,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if a.cmd == "clean":
         from . import clean
+        if a.metrics_json:
+            info = clean.metrics(a.vocal, a.beat, cfg, latency_ms=a.latency_ms, force=a.force_all_stages)
+            print(json.dumps(info, indent=1, default=float))
+            return 0
         info = clean.clean(a.vocal, a.beat, a.out, cfg, sha, chain=a.chain, latency_ms=a.latency_ms,
                            force=a.force_all_stages)
         print(json.dumps({k: info[k] for k in ("output", "chain", "auto_choice", "output_sha256")}, indent=1))
