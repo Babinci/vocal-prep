@@ -15,11 +15,12 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import soxr
 
-from . import audio_io, pipeline
+from . import analysis, audio_io, gate, pipeline
 
 TRACK = """  <TRACK
     NAME "{name}"
@@ -56,6 +57,43 @@ def _project(rate: int, vocal_len: float, beat_len: float | None, soffs: float) 
     body += TRACK.format(name="Vocal 1", length=f"{vocal_len:.6f}", item="Take 1", soffs=f"{soffs:.6f}",
                          file="Media/vocal.wav")
     return head + body + ">\n"
+
+
+def metrics(vocal: Path, beat: Path | None, cfg: dict, latency_ms: float = 0.0, force: bool = False) -> dict:
+    """Pre-check for ASR / podcast pipelines: measurements + gate decisions for one take, no stage runs.
+
+    Measures the vocal (``analysis.measure``: SNR, decay, plosives, loudness), detects beat bleed
+    when ``--beat`` is given, and evaluates the measurement gates (AEC / dereverb / denoise) that
+    decide which stages a later ``clean`` would run. Pure CPU; writes nothing.
+    """
+    vocal = Path(vocal).resolve()
+    y, fs = audio_io.read(vocal)
+    if y.ndim == 2 and y.shape[1] > 1:
+        y = y.mean(axis=1)
+    y = y.reshape(-1)
+    meas = analysis.measure(y, fs)
+    bleed: dict = {"detectable": False, "reason": "no beat given"}
+    if beat is not None:
+        b, bfs = audio_io.read(Path(beat))
+        if bfs != fs:
+            b = np.stack([soxr.resample(b[:, c], bfs, fs, quality="VHQ") for c in range(b.shape[1])], axis=1)
+        priors = [latency_ms / 1000.0] if latency_ms else []
+        bleed, _refs = analysis.detect_bleed(y, b, fs, priors, cfg)
+    ctx = SimpleNamespace(bleed=bleed, analysis=meas, force=force)
+
+    def _decision(fn):
+        reason = fn(ctx)
+        return {"run": reason is None, "reason": reason}
+
+    gates = {"aec": _decision(gate.skip_no_bleed),
+             "dereverb": _decision(gate.skip_dry),
+             "denoise": _decision(gate.skip_quiet)}
+    auto = gate.choose_preset({"vocal": {"bleed": bleed, "sidecar": None}},
+                              cfg.get("output", {}).get("auto"))
+    return dict(input=vocal.name, beat=Path(beat).name if beat else None,
+                measurements=meas,
+                bleed={k: v for k, v in bleed.items() if k != "curve"},
+                gates=gates, auto_chain=auto["chain"])
 
 
 def clean(vocal: Path, beat: Path | None, out: Path | None, cfg: dict, cfg_sha: str, chain: str = "auto",
